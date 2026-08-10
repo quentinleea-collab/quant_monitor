@@ -31,14 +31,14 @@ if _SYS_PROXY_URL:
 
 def _market_prefix(symbol: str) -> str:
     code = int(symbol)
-    if code >= 500000:
+    # Shanghai: 5xxxxx (ETFs), 6xxxxx (stocks), 0xxxxx (indexes like 000001)
+    if str(symbol).startswith(('5', '6', '0')):
         return "sh"
-    elif code >= 300000:
+    # Shenzhen: 3xxxxx, 1xxxxx, 9xxxxx
+    elif str(symbol).startswith(('3', '1', '9')):
         return "sz"
-    elif code == 1:  # 000001
-        return "sh"
     else:
-        return "sz"
+        return "sh"  # default Shanghai
 
 
 class DataLoader:
@@ -212,7 +212,13 @@ class DataLoader:
         n = len(dates)
         if n == 0:
             return pd.DataFrame(columns=STD_COLS)
-        base = 5.0 if int(symbol) >= 100000 else 3500.0  # ETF vs index scale
+        code = int(symbol)
+        # Index scale (thousands): 0xxxxx, 3xxxxx, 8xxxxx, 9xxxxx
+        # ETF scale (single digits): 1xxxxx, 5xxxxx
+        if code < 1000 or str(symbol).startswith(('0', '3', '8', '9')):
+            base = 3500.0  # index
+        else:
+            base = 5.0  # ETF
         log_ret = rng.normal(0.0003, 0.015, n)
         closes = base * np.exp(np.cumsum(log_ret))
         closes = np.maximum(closes, base * 0.7)
