@@ -32,10 +32,10 @@ if _SYS_PROXY_URL:
 def _market_prefix(symbol: str) -> str:
     code = int(symbol)
     # Shanghai: 5xxxxx (ETFs), 6xxxxx (stocks), 0xxxxx (indexes like 000001)
-    if str(symbol).startswith(('5', '6', '0')):
+    if symbol == '000001' or str(symbol).startswith(('5', '6')):
         return "sh"
     # Shenzhen: 3xxxxx, 1xxxxx, 9xxxxx
-    elif str(symbol).startswith(('3', '1', '9')):
+    elif str(symbol).startswith(('0', '3', '1', '9')):
         return "sz"
     else:
         return "sh"  # default Shanghai
@@ -55,14 +55,12 @@ class DataLoader:
         try:
             data = self._fetch_json(url)
         except RuntimeError as e:
-            logger.warning(f"Network unavailable for {full_code}: {e}, using mock data")
-            return self._mock_daily(symbol, start, end)
+            raise RuntimeError(f"行情获取失败: {full_code}; 已停止，禁止用模拟数据代替行情") from e
         klines = data.get("data", {}).get(full_code, {}).get("qfqday") or \
                  data.get("data", {}).get(full_code, {}).get("day", [])
 
         if not klines:
-            logger.warning(f"No kline data for {full_code}, using mock data")
-            return self._mock_daily(symbol, start, end)
+            raise RuntimeError(f"行情为空: {full_code}; 已停止，禁止用模拟数据代替行情")
 
         rows = []
         for line in klines:

@@ -99,11 +99,7 @@ class FeatureEngineer:
         logger.info("Building features for %s [%s -> %s]", symbol, start, end)
 
         # ── 1. Daily data ──────────────────────────────────────────
-        try:
-            daily = self.loader.fetch_daily(symbol, start, end)
-        except RuntimeError as e:
-            logger.warning("Real API failed: %s — using mock data", e)
-            daily = self._mock_daily(start, end)
+        daily = self.loader.fetch_daily(symbol, start, end)
         daily["date"] = pd.to_datetime(daily["date"])
         daily = daily.sort_values("date").reset_index(drop=True)
 

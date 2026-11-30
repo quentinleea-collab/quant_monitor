@@ -63,8 +63,9 @@ def cmd_train(args):
             y = labels_df[lt]
             m = trainer.train(features, y, symbol, lt)
             trainer.save(symbol, lt)
-            ev = trainer.evaluate(m, features, y)
-            print(f"  {lt}: acc={ev['overall']['accuracy']} f1={ev['overall']['f1']} "
+            oos = trainer.walk_forward_predict(features, y)
+            ev = trainer.evaluate(m, features, y, probabilities=oos)
+            print(f"  {lt} 样本外: acc={ev['overall']['accuracy']} f1={ev['overall']['f1']} "
                   f"thresh80={ev.get('thresh_80',{}).get('win_rate','N/A')}")
 
     print(f"\n  Models saved to {cfg.model_dir}/")
@@ -75,6 +76,8 @@ def cmd_backtest(args):
     from trading_simulator import TradingSimulator
     import numpy as np
 
+    if getattr(args, 'optimize', False):
+        raise ValueError("已停用全样本选参：需独立验证期选参，并在未使用的测试期评估")
     symbols = args.symbols or cfg.symbols
     engineer = FeatureEngineer(cfg)
     trainer = ModelTrainer(cfg)
@@ -88,24 +91,19 @@ def cmd_backtest(args):
         close = data["close"]
         features = data.drop(columns=["close"])
 
-        # Load model and get predictions
-        try:
-            trainer.load(symbol, 'rebound_3pct')
-        except FileNotFoundError:
-            logger.warning("No model — run 'train' first")
-            continue
-
-        proba = trainer.predict_proba(features, symbol, 'rebound_3pct') * 100
-
-        # Compute ATR(14), aligned to feature dates
-        c_arr = close.values
-        tr_arr = np.maximum(np.abs(c_arr[1:] - c_arr[:-1]), c_arr[1:] - c_arr[:-1])
-        atr_arr = np.zeros(len(c_arr))
-        for i in range(14, len(c_arr)):
-            atr_arr[i] = np.mean(tr_arr[i-13:i+1])
-        atr_arr[:14] = atr_arr[14] if len(c_arr) > 14 else c_arr[0] * 0.03
-        # Map to feature index: take ATR values where close dates match feature dates
-        atr_vals = pd.Series(atr_arr, index=close.index).reindex(features.index).fillna(atr_arr[-1])
+        # Historical predictions must not use the cached production model.
+        labels = LabelGenerator(cfg).generate_all(pd.DataFrame({'close': close}))
+        oos = trainer.walk_forward_predict(features, labels['rebound_3pct']) * 100
+        # Compute causal close-volatility proxy before removing warmup.
+        atr_vals = close.diff().abs().rolling(14).mean()
+        valid = oos.notna()
+        if not valid.any():
+            raise ValueError("历史数据不足，无法生成样本外回测")
+        close, features = close[valid], features.loc[valid]
+        atr_vals, proba = atr_vals[valid], oos[valid]
+        print(f"  样本外区间: {close.index[0]} ~ {close.index[-1]}，{len(close)} 根K线")
+        print("  次日收盘成交；收盘触发止损；含费用滑点；不模拟涨跌停/停牌。")
+        print("  未校准模型分数不等于获利概率；默认波动率仅为收盘价代理，并非OHLC ATR。")
         use_atr = getattr(args, 'stop_loss', 0) <= 0
 
         sim = TradingSimulator(
@@ -114,6 +112,8 @@ def cmd_backtest(args):
             stop_loss=args.stop_loss / 100 if not use_atr else None,
             take_profit=args.take_profit / 100,
             max_hold=getattr(args, 'max_hold', 10),
+            fee_rate=getattr(args, 'fee_rate', 0.0003),
+            slippage=getattr(args, 'slippage', 0.0005),
         )
         result = sim.run(
             close, pd.Series(proba, index=features.index),
@@ -130,9 +130,27 @@ def cmd_backtest(args):
         print(f"  最大连续亏损: {result['consecutive_losses']}次")
         print(f"  Sharpe: {result['sharpe_ratio']}")
 
-        # Auto-optimize take-profit if requested
-        if getattr(args, 'optimize', False):
-            _optimize_take_profit(features, close, proba, symbol, atr_vals, args)
+        # Export independently auditable outcomes, including unclosed positions.
+        import json
+        os.makedirs(cfg.output_dir, exist_ok=True)
+        pd.DataFrame(result['trades'], columns=['entry_idx', 'exit_idx', 'entry_price', 'exit_price',
+            'pnl', 'pnl_pct', 'exit_reason', 'days_held', 'shares']).to_csv(
+            os.path.join(cfg.output_dir, f'{symbol}_trades.csv'), index=False)
+        pd.DataFrame({'close': close, 'score': proba, 'equity': result['equity_curve']}).to_csv(
+            os.path.join(cfg.output_dir, f'{symbol}_equity.csv'))
+        with open(os.path.join(cfg.output_dir, f'{symbol}_backtest.json'), 'w', encoding='utf-8') as f:
+            json.dump({**{k: v for k, v in result.items() if k not in ('trades', 'equity_curve')},
+                       'folds': trainer.walk_forward_folds,
+                       'parameters': {'capital': args.capital, 'position_pct': args.position / 100,
+                           'stop_loss_pct': args.stop_loss, 'take_profit_pct': args.take_profit,
+                           'entry_threshold': args.entry_threshold,
+                           'fee_rate_per_side': sim.fee_rate, 'slippage_per_side': sim.slippage,
+                           'max_hold': sim.max_hold, 'atr_multiple': getattr(args, 'atr_multiple', 2.0)},
+                       'data_start': str(close.index[0]), 'data_end': str(close.index[-1]),
+                       'bars': len(close)}, f, ensure_ascii=False, indent=2)
+        print(f"  期末未平仓: {result['open_position']['shares']} 股/份；收益已按市值计入")
+        print(f"  明细输出: {cfg.output_dir}/{symbol}_trades.csv")
+
 
         # Equity curve chart with dates + trade markers
         equity = result['equity_curve']
@@ -150,8 +168,8 @@ def cmd_backtest(args):
 
             # Mark entries (green ^) and exits (red v for loss, green v for win)
             for t in result.get('trades', []):
-                ei = t.get('entry_date')
-                xi = t.get('exit_date')
+                ei = t.get('entry_idx')
+                xi = t.get('exit_idx')
                 if ei is not None and ei < len(feat_idx):
                     ax.scatter(feat_idx[ei], equity[ei], color='blue', marker='^', s=80, zorder=5)
                 if xi is not None and xi < len(feat_idx):
@@ -513,6 +531,8 @@ def main():
         epilog="示例: python main.py backtest --symbol 600519 --capital 100000 --position 20")
     b.add_argument("--symbol", "--symbols", nargs="*", default=None, dest="symbols",
                    help="股票代码 (默认: 全部已训练标的)")
+    b.add_argument("--fee-rate", type=float, default=0.0003, help="单边费率，默认万三，不含个股税费/最低佣金")
+    b.add_argument("--slippage", type=float, default=0.0005, help="单边滑点，默认万五")
     b.add_argument("--capital", type=float, default=60000,
                    help="初始本金, 默认 60000")
     b.add_argument("--position", type=float, default=20,

@@ -1,159 +1,117 @@
-"""
-Trading simulator — backtest actual trading rules on historical signals.
+"""Close-only research simulator; orders execute at the NEXT close.
 
-Rules (all configurable):
-  - Buy at close on signal day
-  - ATR-based or fixed % stop loss
-  - Trailing take profit
-  - Max hold period (default 10 days)
-  - Only one position at a time
+This is not an intraday stop or limit-up/down execution model. Costs are per side.
 """
-import logging
 import numpy as np
 import pandas as pd
-from typing import Optional
-from ma_config import config as default_config
-
-logger = logging.getLogger(__name__)
 
 
 class TradingSimulator:
-    """Simulate trades with configurable rules."""
+    def __init__(self, capital=60000, position_pct=0.20, stop_loss=None,
+                 take_profit=0.05, max_hold=10, trail_stop=0.03,
+                 fee_rate=0.0003, slippage=0.0005, lot_size=100):
+        values = [capital, position_pct, take_profit, trail_stop, fee_rate, slippage]
+        if not np.isfinite(values).all() or capital <= 0 or not 0 < position_pct <= 1:
+            raise ValueError('Invalid capital or position')
+        if max_hold < 1 or lot_size < 1 or int(lot_size) != lot_size:
+            raise ValueError('Invalid holding period or lot size')
+        if not 0 <= fee_rate < 1 or not 0 <= slippage < 1:
+            raise ValueError('Invalid costs')
+        if take_profit <= 0 or not 0 < trail_stop < 1:
+            raise ValueError('Invalid take profit or trailing stop')
+        if stop_loss is not None and (not np.isfinite(stop_loss) or not 0 < stop_loss < 1):
+            raise ValueError('Invalid stop loss')
+        self.capital, self.position_pct = capital, position_pct
+        self.stop_loss, self.take_profit = stop_loss, take_profit
+        self.max_hold, self.trail_stop = max_hold, trail_stop
+        self.fee_rate, self.slippage, self.lot_size = fee_rate, slippage, lot_size
 
-    def __init__(self, capital: float = 60000, position_pct: float = 0.20,
-                 stop_loss: float = None,          # None = ATR-based
-                 take_profit: float = 0.05,
-                 max_hold: int = 10,
-                 trail_stop: float = 0.03):
-        self.capital = capital
-        self.position_pct = position_pct
-        self.stop_loss = stop_loss      # fixed % (None = use ATR)
-        self.take_profit = take_profit
-        self.max_hold = max_hold
-        self.trail_stop = trail_stop
-
-    def run(self, close: pd.Series, bottom_prob: pd.Series,
-            entry_threshold: float = 70,
-            atr_series: pd.Series = None,
-            atr_multiple: float = 2.0) -> dict:
-        """
-        Run simulation on historical data.
-
-        Args:
-            close: daily close prices
-            bottom_prob: model's bottom probability (0-100)
-            entry_threshold: enter when prob >= this value
-            atr_series: ATR(14) values (required if stop_loss=None)
-            atr_multiple: multiplier for ATR-based stop (default 2.0)
-        """
-        close = np.asarray(close, dtype=float)
-        prob = np.asarray(bottom_prob, dtype=float)
-        n = len(close)
-
-        if atr_series is not None:
-            atr = np.asarray(atr_series, dtype=float)
+    def run(self, close, bottom_prob, entry_threshold=70, atr_series=None, atr_multiple=2.0):
+        if isinstance(close, pd.Series):
+            for other in (bottom_prob, atr_series):
+                if isinstance(other, pd.Series) and not close.index.equals(other.index):
+                    raise ValueError('Price, probability and ATR indexes must match')
+        prices, prob = np.asarray(close, float), np.asarray(bottom_prob, float)
+        n = len(prices)
+        if not n or len(prob) != n or not np.isfinite(prices).all() or (prices <= 0).any():
+            raise ValueError('Require aligned, nonempty, positive prices')
+        if not np.isfinite(atr_multiple) or atr_multiple <= 0:
+            raise ValueError('Invalid ATR multiple')
+        if atr_series is None:
+            # Close-only volatility proxy, NOT OHLC ATR. Causal, no backfill.
+            atr = pd.Series(prices).diff().abs().rolling(14).mean().to_numpy()
         else:
-            # Compute ATR on the fly
-            atr = np.zeros(n)
-            tr = np.maximum(
-                np.abs(close[1:] - close[:-1]),
-                np.maximum(np.abs(close[1:] - close[:-1]), 0)
-            )
-            for i in range(14, n):
-                atr[i] = np.mean(tr[i-13:i+1])
-            atr[:14] = atr[14] if n > 14 else close[0] * 0.03
-
-        cash = self.capital
-        position = 0.0
-        entry_price = 0.0
+            atr = np.asarray(atr_series, float)
+            if len(atr) != n:
+                raise ValueError('ATR length mismatch')
+        cash, shares = float(self.capital), 0
+        entry_price = entry_cost = peak = entry_stop = 0.0
         entry_idx = -1
-        peak_since_entry = 0.0
-        trades = []
-        equity = np.zeros(n)
-
-        for i in range(n):
-            price = close[i]
-
-            if position > 0:
-                peak_since_entry = max(peak_since_entry, price)
-                entry_stop = entry_price * (1 - self.stop_loss) if self.stop_loss else \
-                             entry_price - atr_multiple * atr[i]
-                days_held = i - entry_idx
-
-                # Exit conditions: SL, TP, max hold, trail
-                exit_reason = None
-                exit_price = price
-
+        pending = None
+        trades, equity = [], np.zeros(n)
+        for i, price in enumerate(prices):
+            sold = False
+            if pending is not None:
+                action, value = pending
+                pending = None
+                if action == 'buy':
+                    fill = price * (1 + self.slippage)
+                    budget = cash * self.position_pct
+                    shares = int(budget / (fill * (1 + self.fee_rate)) / self.lot_size) * self.lot_size
+                    if shares:
+                        entry_price, entry_idx, peak = fill, i, price
+                        entry_cost = shares * fill * (1 + self.fee_rate)
+                        cash -= entry_cost
+                        entry_stop = fill * (1 - self.stop_loss) if self.stop_loss is not None else fill - atr_multiple * value
+                elif shares:
+                    fill = price * (1 - self.slippage)
+                    proceeds = shares * fill * (1 - self.fee_rate)
+                    pnl = proceeds - entry_cost
+                    trades.append(dict(entry_idx=entry_idx, exit_idx=i,
+                        entry_price=entry_price, exit_price=fill, pnl=pnl,
+                        pnl_pct=pnl / entry_cost * 100, exit_reason=value,
+                        days_held=i-entry_idx, shares=shares))
+                    cash += proceeds
+                    shares, sold = 0, True
+            if shares:
+                peak = max(peak, price)
+                reason = None
                 if price <= entry_stop:
-                    exit_reason = 'stop_loss'
+                    reason = 'stop_loss'
                 elif price >= entry_price * (1 + self.take_profit):
-                    exit_reason = 'take_profit'
-                elif days_held >= self.max_hold:
-                    exit_reason = 'max_hold'
-                elif price <= peak_since_entry * (1 - self.trail_stop):
-                    exit_reason = 'trail_stop'
+                    reason = 'take_profit'
+                elif i - entry_idx >= self.max_hold:
+                    reason = 'max_hold'
+                elif price <= peak * (1 - self.trail_stop):
+                    reason = 'trail_stop'
+                if reason:
+                    pending = ('sell', reason)
+            elif not sold and np.isfinite(prob[i]) and prob[i] >= entry_threshold:
+                if self.stop_loss is not None or (np.isfinite(atr[i]) and atr[i] > 0):
+                    pending = ('buy', atr[i])
+            equity[i] = cash + shares * price
+        result = self._compute_metrics(trades, equity, prices, self.capital)
+        result['open_position'] = dict(shares=shares, entry_idx=entry_idx if shares else None,
+                                      market_value=shares * prices[-1])
+        result['execution_model'] = 'next_close; close-only stops; no limit/suspension model'
+        return result
 
-                if exit_reason:
-                    pnl_pct = (price / entry_price - 1) * 100
-                    trades.append({
-                        'entry_idx': entry_idx, 'exit_idx': i,
-                        'entry_price': entry_price, 'exit_price': price,
-                        'pnl': position * (price - entry_price),
-                        'pnl_pct': pnl_pct,
-                        'exit_reason': exit_reason,
-                        'days_held': days_held,
-                    })
-                    cash += position * price
-                    position = 0
-                    entry_price = 0
-                    entry_idx = -1
-                    peak_since_entry = 0.0
-
-            # Entry
-            if position == 0 and prob[i] >= entry_threshold:
-                position_size = cash * self.position_pct
-                entry_price = price
-                entry_idx = i
-                position = position_size / price
-                peak_since_entry = price
-                cash -= position_size
-
-            equity[i] = cash + position * price
-
-        return self._compute_metrics(trades, equity, close, self.capital)
-
-    def _compute_metrics(self, trades: list, equity: np.ndarray,
-                          close: np.ndarray, capital: float) -> dict:
-        if not trades:
-            return {'total_trades': 0, 'win_rate': 0, 'annual_return': 0,
-                    'max_drawdown': 0, 'avg_return': 0, 'consecutive_losses': 0,
-                    'sharpe_ratio': 0, 'equity_curve': equity, 'trades': []}
-
-        pnls_pct = [t['pnl'] / capital * 100 for t in trades]
-        wins = sum(1 for p in pnls_pct if p > 0)
-        win_rate = wins / len(trades) * 100
-
-        max_consec = 0; current = 0
-        for p in pnls_pct:
-            if p <= 0: current += 1; max_consec = max(max_consec, current)
-            else: current = 0
-
-        total_ret = (equity[-1] / equity[0] - 1) * 100
-        days = len(close)
-        ann_ret = ((1 + total_ret / 100) ** (252 / max(days, 1)) - 1) * 100
-        peak = np.maximum.accumulate(equity)
-        max_dd = abs(np.min((equity - peak) / peak * 100))
-        daily_r = np.diff(equity) / equity[:-1]
-        sharpe = np.sqrt(252) * np.mean(daily_r) / np.std(daily_r) if np.std(daily_r) > 0 else 0
-
-        return {
-            'total_trades': len(trades),
-            'win_rate': round(win_rate, 1),
-            'annual_return': round(ann_ret, 1),
-            'max_drawdown': round(max_dd, 1),
-            'avg_return': round(np.mean(pnls_pct), 1),
-            'consecutive_losses': max_consec,
-            'sharpe_ratio': round(sharpe, 2),
-            'equity_curve': equity,
-            'trades': trades,
-        }
+    def _compute_metrics(self, trades, equity, close, capital):
+        returns = [t['pnl_pct'] for t in trades]
+        consecutive = maximum = 0
+        for t in trades:
+            consecutive = consecutive + 1 if t['pnl'] <= 0 else 0
+            maximum = max(maximum, consecutive)
+        curve = np.r_[capital, equity]
+        peak = np.maximum.accumulate(curve)
+        daily = np.diff(curve) / curve[:-1]
+        total = equity[-1] / capital - 1
+        return dict(total_trades=len(trades),
+            win_rate=round(100 * sum(r > 0 for r in returns) / len(returns), 2) if returns else 0,
+            total_return=round(total * 100, 3),
+            annual_return=round(((1 + total) ** (252 / len(equity)) - 1) * 100, 3),
+            max_drawdown=round(float(-np.min((curve - peak) / peak)) * 100, 3),
+            avg_return=round(float(np.mean(returns)), 3) if returns else 0,
+            consecutive_losses=maximum,
+            sharpe_ratio=round(float(np.sqrt(252) * daily.mean() / daily.std()), 3) if daily.std() > 0 else 0,
+            equity_curve=equity, trades=trades)
