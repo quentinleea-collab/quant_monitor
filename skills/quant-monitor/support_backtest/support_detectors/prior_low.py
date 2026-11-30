@@ -39,8 +39,9 @@ class PriorLowSupport(BaseSupportDetector):
             # For each day, the most recent swing low before it = support
             last_swing_idx = -1
             for i in range(n):
-                if swing_low_mask[i]:
-                    last_swing_idx = i
+                confirmed = i - max(1, w // 2) - 1
+                if confirmed >= 0 and swing_low_mask[confirmed]:
+                    last_swing_idx = confirmed
                 if last_swing_idx >= 0 and last_swing_idx < i:
                     rows.append({
                         "date": df["date"].iloc[i],

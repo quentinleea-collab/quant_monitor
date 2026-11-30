@@ -63,7 +63,7 @@ class TrendLineSupport(BaseSupportDetector):
 
             if r2 >= self.cfg.trend_min_r_squared and slope > 0:
                 # Extrapolate from idx_b to end
-                for i in range(idx_b, n):
+                for i in range(idx_b + swing_win + 1, n):
                     support_price = intercept + slope * i
                     if support_price > 0:
                         rows.append({

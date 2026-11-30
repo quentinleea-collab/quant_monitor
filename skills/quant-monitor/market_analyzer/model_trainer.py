@@ -40,18 +40,26 @@ class ModelTrainer:
             eval_metric='logloss', random_state=42,
         )
 
-        # Hold out last 20% as test set for honest evaluation
-        tss = TimeSeriesSplit(n_splits=2)
-        splits = list(tss.split(X_train))
-        train_idx, test_idx = splits[0]
-        # Use second-to-last fold for early stopping during training
-        eval_idx = train_idx[-len(test_idx):]
-
+        # Purge labels whose forward outcomes extend into validation.
+        split = int(len(X_train) * 0.8)
+        end = split - self.cfg.label_horizon
+        if end < 20 or len(X_train) - split < 5:
+            raise ValueError("样本不足，无法进行带标签隔离的时序验证")
         model.fit(
-            X_train.iloc[train_idx], y_train.iloc[train_idx],
-            eval_set=[(X_train.iloc[eval_idx], y_train.iloc[eval_idx])],
+            X_train.iloc[:end], y_train.iloc[:end],
+            eval_set=[(X_train.iloc[split:], y_train.iloc[split:])],
             verbose=False,
         )
+        # Validation chooses tree count; refit production model on all mature labels.
+        rounds = model.best_iteration + 1
+        model = xgb.XGBClassifier(
+            max_depth=self.cfg.xgb_max_depth,
+            learning_rate=self.cfg.xgb_learning_rate,
+            n_estimators=rounds, subsample=self.cfg.xgb_subsample,
+            reg_lambda=self.cfg.xgb_reg_lambda,
+            eval_metric='logloss', random_state=42,
+        )
+        model.fit(X_train, y_train, verbose=False)
 
         key = f"{symbol}_{label_type}" if symbol else label_type
         self.models[key] = model
@@ -71,10 +79,42 @@ class ModelTrainer:
                 models[col] = m
         return models
 
-    def evaluate(self, model, X, y):
+    def walk_forward_predict(self, X, y, min_train=100, step=40):
+        """Predict each block with labels fully observed before its first day.
+
+        NaN warmup must be excluded from performance metrics. Never loads a cache.
+        """
+        if not X.index.equals(y.index) or not X.index.is_monotonic_increasing or not X.index.is_unique:
+            raise ValueError("Features and labels require the same unique sorted index")
+        if min_train < 20 or step < 1:
+            raise ValueError("Invalid walk-forward window")
+        horizon = self.cfg.label_horizon
+        probabilities = pd.Series(np.nan, index=X.index, dtype=float)
+        self.walk_forward_folds = []
+        for start in range(min_train + horizon, len(X), step):
+            end = start - horizon
+            mask = y.iloc[:end].notna()
+            train_x, train_y = X.iloc[:end][mask], y.iloc[:end][mask]
+            if len(train_y) < min_train or train_y.nunique() < 2:
+                continue
+            model = self.train(train_x, train_y)
+            stop = min(start + step, len(X))
+            probabilities.iloc[start:stop] = model.predict_proba(X.iloc[start:stop])[:, 1]
+            self.walk_forward_folds.append({
+                'train_end': str(train_x.index[-1]),
+                'test_start': str(X.index[start]), 'test_end': str(X.index[stop-1]),
+                'train_samples': len(train_y), 'gap_bars': horizon,
+            })
+        return probabilities
+
+    def evaluate(self, model, X, y, probabilities=None):
         valid = y.notna()
+        if probabilities is not None:
+            valid &= probabilities.notna()
         X_eval, y_eval = X[valid], y[valid]
-        proba = model.predict_proba(X_eval)[:, 1]
+        if len(y_eval) == 0:
+            raise ValueError("没有可评估的样本外预测")
+        proba = model.predict_proba(X_eval)[:, 1] if probabilities is None else probabilities[valid].to_numpy()
         results = {'num_samples': len(y_eval), 'positive_rate': float(y_eval.mean())}
         for threshold in self.cfg.score_thresholds:
             t = threshold / 100.0
