@@ -15,7 +15,7 @@ from typing import Optional
 
 import pandas as pd
 
-from config import config as default_config, SupportBacktestConfig
+from .config import config as default_config, SupportBacktestConfig
 
 logger = logging.getLogger(__name__)
 

@@ -2,12 +2,12 @@
 Daily scanner: load models, compute features, predict bottom probability for each symbol.
 
 Usage:
-    from daily_scanner import DailyScanner
+    from market_analyzer.daily_scanner import DailyScanner
     scanner = DailyScanner()
     df = scanner.scan()              # scan all configured symbols
     df = scanner.scan(["000001"])    # scan a subset
 """
-import sys, os, logging
+import logging
 import pandas as pd
 import numpy as np
 from typing import Optional
@@ -15,17 +15,11 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-# ── Ensure support_backtest is importable ────────────────────────────────
-_sb_path = os.path.join(os.path.dirname(__file__), "..", "support_backtest")
-if _sb_path not in sys.path:
-    sys.path.insert(0, _sb_path)
-
-# ── pipeline modules ─────────────────────────────────────────────────────
-from ma_config import config as default_config, MarketAnalyzerConfig
-from feature_engineer import FeatureEngineer
-from model_trainer import ModelTrainer
-from label_generator import LabelGenerator
-from data_loader import DataLoader
+from .ma_config import config as default_config, MarketAnalyzerConfig
+from .feature_engineer import FeatureEngineer
+from .model_trainer import ModelTrainer
+from .label_generator import LabelGenerator
+from support_backtest.data_loader import DataLoader
 
 config = default_config
 
@@ -140,7 +134,7 @@ class DailyScanner:
         hist_dd = self._calc_historical_drawdown(features, close_series)
 
         # ── 6. Historical similarity ─────────────────────────────────────
-        from similarity import SimilarityAnalyzer
+        from .similarity import SimilarityAnalyzer
         sim_analyzer = SimilarityAnalyzer(lookback_window=10, top_k=10)
         similar_periods = sim_analyzer.find_similar(features, close)
 
@@ -311,7 +305,6 @@ class DailyScanner:
                            start_date: str, end_date: str,
                            label_types: list[str]) -> None:
         """Train multi-label models on the fly."""
-        from data_loader import DataLoader
         loader = DataLoader()
         daily = loader.fetch_daily(symbol, start_date, end_date)
         daily["date"] = pd.to_datetime(daily["date"])

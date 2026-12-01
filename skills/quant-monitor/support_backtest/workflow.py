@@ -1,73 +1,22 @@
-#!/usr/bin/env python3
-"""
-Support Level Backtest System — CLI Entry Point
-=================================================
-One-click support level backtesting across 8+ support types
-with multi-timeframe MA analysis and Top 5 confirming indicators.
-
-Usage:
-  python main.py                                    # default: 588170, full history
-  python main.py --symbol 588170 --start 20240101
-  python main.py --symbol 512760 --top 50 --no-charts
-  python main.py --help
-"""
-import sys
-import os
+"""Run a support-event study for one symbol and export its results."""
 import logging
-import argparse
 from datetime import datetime
-from pathlib import Path
-import io
-
-# ── Console UTF-8 safety ──────────────────────────────────────
-if sys.stdout.encoding is None or sys.stdout.encoding.upper() not in (
-    "UTF-8", "UTF8"
-):
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
 import pandas as pd
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-from config import SupportBacktestConfig, config as default_config
-from data_loader import DataLoader
-from indicator import compute_indicators
-from support_detectors import (
+from .config import SupportBacktestConfig, config as default_config
+from .data_loader import DataLoader
+from .indicator import compute_indicators
+from .support_detectors import (
     combine_detections,
     MASupport, BollingerSupport, PriorLowSupport,
     BoxRangeSupport, TrendLineSupport, VolumeClusterSupport,
     RoundNumberSupport,
 )
-from backtest import BacktestEngine
-from confirmation import ConfirmationAnalyzer
-from statistics import StatisticsAnalyzer
-from excel_export import ExcelExporter
-from chart import ChartGenerator
-
-
-def setup_logging(verbose: bool = False) -> None:
-    level = logging.DEBUG if verbose else logging.INFO
-    logging.basicConfig(
-        level=level,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        datefmt="%H:%M:%S",
-    )
-
-
-def parse_args():
-    p = argparse.ArgumentParser(
-        description="Support Level Backtest System",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    p.add_argument("--symbol", default="588170", help="ETF/stock code")
-    p.add_argument("--start", default="20000101", help="Start date YYYYMMDD")
-    p.add_argument("--end", default=None, help="End date YYYYMMDD (default: today)")
-    p.add_argument("--top", type=int, default=30, help="Top N supports to show")
-    p.add_argument("--output", default=None, help="Output directory")
-    p.add_argument("--no-excel", action="store_true", help="Skip Excel export")
-    p.add_argument("--no-charts", action="store_true", help="Skip chart generation")
-    p.add_argument("--verbose", "-v", action="store_true", help="Debug logging")
-    return p.parse_args()
+from .backtest import BacktestEngine
+from .confirmation import ConfirmationAnalyzer
+from .statistics import StatisticsAnalyzer
+from .excel_export import ExcelExporter
 
 
 def print_header(stats: dict, symbol: str) -> None:
@@ -144,16 +93,14 @@ def _merge_timeframe_ma(
     return result
 
 
-def main():
-    args = parse_args()
-    setup_logging(args.verbose)
-    logger = logging.getLogger("main")
+def run(args, symbol):
+    logger = logging.getLogger(__name__)
 
     # ── Config ────────────────────────────────────────────────
     cfg = SupportBacktestConfig(
-        symbol=args.symbol,
+        symbol=symbol,
         start_date=args.start,
-        end_date=args.end or datetime.now().strftime("%Y%m%d"),
+        end_date=args.end,
         top_n_supports=args.top,
         output_dir=args.output or default_config.output_dir,
         generate_excel=not args.no_excel,
@@ -313,13 +260,11 @@ def main():
         print(f"Excel 报告: {excel_path}")
 
     if cfg.generate_charts:
+        from .chart import ChartGenerator
+
         chart_paths = ChartGenerator(cfg).generate_all(stats, daily_with_wm, supports)
         for p in chart_paths:
             if p:
                 print(f"图表: {p}")
 
     print("\nDone.")
-
-
-if __name__ == "__main__":
-    main()
