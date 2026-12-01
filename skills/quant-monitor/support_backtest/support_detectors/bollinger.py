@@ -1,7 +1,7 @@
 """Bollinger Band lower band support detector."""
 import pandas as pd
 
-from support_detectors.base import BaseSupportDetector
+from .base import BaseSupportDetector
 
 
 class BollingerSupport(BaseSupportDetector):

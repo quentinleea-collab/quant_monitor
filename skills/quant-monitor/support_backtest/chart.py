@@ -20,7 +20,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 
-from config import config as default_config, SupportBacktestConfig
+from .config import config as default_config, SupportBacktestConfig
 
 # Chinese font setup
 plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "DejaVu Sans"]

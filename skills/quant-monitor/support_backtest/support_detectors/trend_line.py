@@ -11,8 +11,8 @@ import pandas as pd
 import numpy as np
 from numpy.polynomial.polynomial import Polynomial
 
-from support_detectors.base import BaseSupportDetector
-from config import config as default_config, SupportBacktestConfig
+from .base import BaseSupportDetector
+from ..config import config as default_config, SupportBacktestConfig
 from typing import Optional
 
 

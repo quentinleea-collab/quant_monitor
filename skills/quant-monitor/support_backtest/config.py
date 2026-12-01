@@ -1,5 +1,6 @@
 """Configuration for support level backtest system."""
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Tuple
 
 
@@ -63,7 +64,7 @@ class SupportBacktestConfig:
     confirmation_weight: float = 0.25
 
     # ── Output ────────────────────────────────────────
-    output_dir: str = "support_backtest_results"
+    output_dir: str = str(Path(__file__).resolve().parent / "support_backtest_results")
     generate_excel: bool = True
     generate_charts: bool = True
     top_n_supports: int = 30

@@ -1,5 +1,6 @@
 """Configuration for market bottom detector."""
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Tuple, List
 
 
@@ -31,8 +32,8 @@ class MarketAnalyzerConfig:
     tss_n_splits: int = 5
 
     # Output
-    output_dir: str = "market_analyzer_results"
-    model_dir: str = "market_analyzer_models"
+    output_dir: str = str(Path(__file__).resolve().parent / "market_analyzer_results")
+    model_dir: str = str(Path(__file__).resolve().parent / "market_analyzer_models")
 
     # Bottom score thresholds for historical stats
     score_thresholds: Tuple[int, ...] = (50, 60, 70, 80, 90)

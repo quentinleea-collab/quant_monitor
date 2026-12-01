@@ -13,7 +13,7 @@ from itertools import product
 import pandas as pd
 import numpy as np
 
-from config import config as default_config, SupportBacktestConfig
+from .config import config as default_config, SupportBacktestConfig
 
 logger = logging.getLogger(__name__)
 

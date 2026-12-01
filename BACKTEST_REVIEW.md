@@ -1,4 +1,4 @@
-# 回测审查与使用说明（2026-11-14）
+# 回测审查记录（2026-11-14）
 
 审查基线：`2a9d3e482f24701102a62e08f66e3a24a18e3a89`。
 
@@ -20,26 +20,7 @@
 
 000001仍沿用“上证指数”约定，不能用来表示平安银行；后续应引入交易所和资产类型字段消除歧义。
 
-## 如何运行
-
-在仓库根目录安装并测试：
-
-```bash
-python -m pip install -r requirements.txt
-python -m unittest discover -s tests -v
-cd skills/quant-monitor/market_analyzer
-python main.py backtest --symbol 159915 --capital 60000 --position 20 --stop_loss 3 --take_profit 5 --fee-rate 0.0003 --slippage 0.0005 --no-charts
-```
-
-这些参数只是复现示例，不是已验证的最佳参数或当前买卖建议。回测无需预先运行 train，也不会加载旧pkl。费用默认值仅为研究假设，应替换为实际账户条件。当前不支持个股印花税、最低佣金等完整费用建模。
-
-输出目录 `market_analyzer_results`：
-
-- `<代码>_trades.csv`：逐笔成交价格、净收益、数量、退出原因和持仓天数；索引对应 equity CSV 行。
-- `<代码>_equity.csv`：日期、价格、滚动样本外模型分数和账户净值。
-- `<代码>_backtest.json`：指标、未平仓持仓、参数、实际数据区间、训练/预测分段。
-
-结果文件同名覆盖，比较不同参数时请先复制到不同目录。交易胜率只统计已平仓交易；总收益、回撤含期末未平仓市值，但未计尚未发生的平仓成本。单笔平均收益以该笔投入金额为分母，账户收益以总本金为分母。
+安装、命令和输出文件的说明见[仓库使用指南](README.md)。
 
 ## 尚未解决的边界及优化顺序
 
@@ -48,7 +29,7 @@ python main.py backtest --symbol 159915 --capital 60000 --position 20 --stop_los
 3. **标签与交易口径**：rebound_3pct是未来窗口内收盘曾涨3%，不是净盈利概率，更不是确认“市场见底”。tp_win等用收盘触价，默认窗口实际为配置中的10天，旧文字写20天。模型输出未做独立概率校准；扫描页的概率/仓位文字仍不能当作经过验证的建议。
 4. **其他回测模块**：support_backtest仍是事件统计，不是账户回测；触碰判断可能包含深跌穿支撑，尾部观察不足被计作失败，重叠事件未去相关。趋势线只用两点，R²近乎恒为1，不能证明支撑有效。exit_backtest、entry历史相似统计和market_regime尚未做完整因果审计。
 5. **样本外评估**：本轮是固定超参数的滚动样本外预测。研究者反复查看并修改同一历史区间，仍会形成研究层面的过拟合。后续必须保留完全未用于设计的最终测试期，加入按年度/行情分层、交易数、置信区间、盈亏比、期望收益、同仓位买入持有基准和参数邻域稳定性。
-6. **仓库完整性**：quant_v3、etf_trend_pullback仅有README；总README提到的quant_monitor.py、quant_test.py和config.json不在当前仓库。不能假设已导入用户本地完整系统。
+6. **仓库完整性**：审查时 quant_v3、etf_trend_pullback 仅有 README，旧总览提到的 quant_monitor.py、quant_test.py 和 config.json 也未在该版本中找到。不能假设已导入用户本地完整系统。
 7. **旧模型**：本轮没有迁移或重新训练仓库中的pkl；scan/entry/regime仍可能加载旧模型。先验证新回测，再重训并记录模型版本、训练截止时间及特征版本。
 
 ## 如何用回测辅助决策

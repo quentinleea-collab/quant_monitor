@@ -9,41 +9,21 @@ Produces ~23 features from multi-timeframe OHLCV data:
   - Multi-TF (weekly MA20, 60min RSI/MACD)
 
 Usage:
-    from feature_engineer import FeatureEngineer
+    from market_analyzer.feature_engineer import FeatureEngineer
     fe = FeatureEngineer()
     df = fe.build_features("588170", "20240101", "20260716")
 """
 
-import sys
-import os
 import logging
 from typing import Optional
 
 import pandas as pd
 import numpy as np
 
-# ── Ensure support_backtest is importable ────────────────────────────────
-_sb_path = os.path.join(os.path.dirname(__file__), "..", "support_backtest")
-if _sb_path not in sys.path:
-    sys.path.insert(0, _sb_path)
+from support_backtest.data_loader import DataLoader
+from support_backtest.indicator import IndicatorCalculator, compute_indicators
 
-from data_loader import DataLoader
-from indicator import IndicatorCalculator, compute_indicators
-
-# ── Load market_analyzer config under a unique module name ───────────────
-# We use importlib here to avoid a sys.modules collision with
-# support_backtest/config.py (which indicator.py imports as 'config').
-import importlib.util as _util
-
-_ma_cfg_path = os.path.join(os.path.dirname(__file__), "ma_config.py")
-_ma_cfg_spec = _util.spec_from_file_location("_market_analyzer_config_mod", _ma_cfg_path)
-_ma_cfg_mod = _util.module_from_spec(_ma_cfg_spec)
-_ma_cfg_spec.loader.exec_module(_ma_cfg_mod)
-
-# 'config' at module level is the MarketAnalyzerConfig singleton.
-# This does NOT shadow support_backtest/config — that module lives under
-# a different sys.modules key loaded by indicator.py internally.
-config = _ma_cfg_mod.config
+from .ma_config import config
 
 logger = logging.getLogger(__name__)
 
