@@ -13,8 +13,8 @@ from typing import Optional
 import pandas as pd
 import numpy as np
 
-from backtest import TouchEvent
-from config import config as default_config, SupportBacktestConfig
+from .backtest import TouchEvent
+from .config import config as default_config, SupportBacktestConfig
 
 logger = logging.getLogger(__name__)
 

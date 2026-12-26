@@ -2,3 +2,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 market_analyzer_results/
+.venv/
+/results/
+support_backtest_results/

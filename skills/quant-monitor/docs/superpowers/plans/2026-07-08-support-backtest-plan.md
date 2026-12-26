@@ -1,5 +1,7 @@
 # Support Level Backtest System — Implementation Plan
 
+> 归档于支撑位模块开发阶段。当前命令、安装步骤及示例见[仓库使用指南](../../../../../README.md)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build a modular support level backtesting system that detects 8+ support types, backtests their reliability, confirms with Top 5 indicators, and outputs ranked results to console/Excel/charts.

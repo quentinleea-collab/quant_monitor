@@ -1,42 +1,18 @@
-#!/usr/bin/env python3
-"""
-Market Bottom Detector — CLI Entry Point
-========================================
-XGBoost + SHAP pipeline for A-share bottom probability detection.
-
-Usage:
-  python main.py train              # Train models for all symbols
-  python main.py scan               # Daily scan (requires trained models)
-  python main.py train --symbol 588170  # Train single symbol
-"""
-import sys, os, logging, argparse, io
-import numpy as np
-import pandas as pd
+"""Command handlers for market analysis and trading backtests."""
+import os
 from datetime import datetime
 
-# Fix Unicode output on Windows console
-if sys.stdout.encoding != 'utf-8':
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+import pandas as pd
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-from ma_config import config as cfg
-from feature_engineer import FeatureEngineer
-from label_generator import LabelGenerator
-from model_trainer import ModelTrainer
-from shap_analyzer import SHAPAnalyzer
-from pattern_miner import PatternMiner
-from daily_scanner import DailyScanner
+from .feature_engineer import FeatureEngineer
+from .label_generator import LabelGenerator
+from .model_trainer import ModelTrainer
+from .daily_scanner import DailyScanner
 
 
-def setup_logging(verbose=False):
-    level = logging.DEBUG if verbose else logging.INFO
-    logging.basicConfig(level=level, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s", datefmt="%H:%M:%S")
-
-
-def cmd_train(args):
+def cmd_train(args, cfg):
     """Train multi-label XGBoost models for all symbols."""
-    symbols = args.symbols or cfg.symbols
+    symbols = args.symbols
     engineer = FeatureEngineer(cfg)
     labeler = LabelGenerator(cfg)
     trainer = ModelTrainer(cfg)
@@ -71,14 +47,11 @@ def cmd_train(args):
     print(f"\n  Models saved to {cfg.model_dir}/")
 
 
-def cmd_backtest(args):
+def cmd_backtest(args, cfg):
     """Run trading simulator on historical predictions."""
-    from trading_simulator import TradingSimulator
-    import numpy as np
+    from .trading_simulator import TradingSimulator
 
-    if getattr(args, 'optimize', False):
-        raise ValueError("已停用全样本选参：需独立验证期选参，并在未使用的测试期评估")
-    symbols = args.symbols or cfg.symbols
+    symbols = args.symbols
     engineer = FeatureEngineer(cfg)
     trainer = ModelTrainer(cfg)
 
@@ -190,75 +163,10 @@ def cmd_backtest(args):
             print(f"  资金曲线: {path}")
 
 
-def _optimize_take_profit(features, close, proba, symbol, atr_vals, args):
-    """Grid-search optimal take-profit level from historical data."""
-    from trading_simulator import TradingSimulator
-    tp_levels = [3, 4, 5, 6, 7, 8, 10]
-    results = []
-    print(f"\n  {'─'*50}")
-    print(f"  止盈参数优化 (网格搜索):")
-    print(f"  {'TP%':<8} {'交易':<6} {'胜率':<8} {'年化':<8} {'回撤':<8} {'Sharpe':<8} {'评分':<8}")
-    print(f"  {'─'*50}")
-
-    best_score = -999
-    best_tp = 5
-    for tp in tp_levels:
-        sim = TradingSimulator(
-            capital=args.capital, position_pct=args.position / 100,
-            stop_loss=args.stop_loss / 100 if args.stop_loss > 0 else None,
-            take_profit=tp / 100,
-            max_hold=getattr(args, 'max_hold', 10),
-        )
-        r = sim.run(close, pd.Series(proba, index=features.index),
-                    entry_threshold=args.entry_threshold,
-                    atr_series=atr_vals if args.stop_loss <= 0 else None)
-        if r['total_trades'] < 3:
-            continue
-        # Composite score: Sharpe × win_rate / max_drawdown
-        score = r['sharpe_ratio'] * r['win_rate'] / max(r['max_drawdown'], 0.1)
-        results.append((tp, r, score))
-        marker = ' ←' if score > best_score else ''
-        if score > best_score:
-            best_score = score
-            best_tp = tp
-        print(f"  {tp}%       {r['total_trades']:<6} {r['win_rate']:<8.1f} {r['annual_return']:<8.1f} "
-              f"{r['max_drawdown']:<8.1f} {r['sharpe_ratio']:<8.2f} {score:<8.1f}{marker}")
-
-    print(f"  {'─'*50}")
-    print(f"  推荐止盈: {best_tp}% (Sharpe×胜率/回撤 综合最优)")
-    print()
-
-    # Also scan stop-loss multipliers
-    print(f"  ATR止损倍数优化:")
-    print(f"  {'倍数':<8} {'交易':<6} {'胜率':<8} {'年化':<8} {'回撤':<8} {'Sharpe':<8} {'评分':<8}")
-    print(f"  {'─'*50}")
-    best_sl = 2.0; best_sl_score = -999
-    for mult in [1.0, 1.5, 2.0, 2.5, 3.0]:
-        sim = TradingSimulator(
-            capital=args.capital, position_pct=args.position / 100,
-            stop_loss=None, take_profit=best_tp / 100,
-            max_hold=getattr(args, 'max_hold', 10),
-        )
-        r = sim.run(close, pd.Series(proba, index=features.index),
-                    entry_threshold=args.entry_threshold,
-                    atr_series=atr_vals, atr_multiple=mult)
-        if r['total_trades'] < 5:
-            continue
-        score = r['sharpe_ratio'] * r['win_rate'] / max(r['max_drawdown'], 0.1)
-        marker = ' ←' if score > best_sl_score else ''
-        if score > best_sl_score:
-            best_sl_score = score; best_sl = mult
-        print(f"  {mult}×       {r['total_trades']:<6} {r['win_rate']:<8.1f} {r['annual_return']:<8.1f} "
-              f"{r['max_drawdown']:<8.1f} {r['sharpe_ratio']:<8.2f} {score:<8.1f}{marker}")
-    print(f"  {'─'*50}")
-    print(f"  推荐: --take_profit {best_tp} --atr_multiple {best_sl}")
-    print()
-
-
-def cmd_scan(args):
+def cmd_scan(args, cfg):
     """Scan all symbols for bottom probability with multi-outcome analysis."""
     scanner = DailyScanner(cfg)
-    symbols = args.symbols or cfg.symbols
+    symbols = args.symbols
     results = scanner.scan(symbols)
 
     print()
@@ -275,6 +183,9 @@ def cmd_scan(args):
         shap = row.get('shap_signals', [])
 
         print(f"  {name}")
+        if pd.isna(rebound):
+            print(f"    {row['trend_state']} · {row['recommendation']}")
+            continue
         print(f"    反弹>=3%概率: {rebound:.0f}%  |  先达+5%概率: {tp_win:.0f}%  |  先触-3%概率: {sl_loss:.0f}%  |  最终盈利概率: {final_p:.0f}%")
         print(f"    趋势: {row['trend_state']}  |  建议: {row['recommendation']}")
         print(f"    止损位: {row.get('stop_loss', 'N/A')}")
@@ -300,30 +211,38 @@ def cmd_scan(args):
             print(f"    历史相似形态 (Top 3):")
             for s in sims[:3]:
                 sim_pct = s['similarity']
-                fwd = f"3日:{s['fwd_3d']:+.1f}%  5日:{s['fwd_5d']:+.1f}%  10日:{s['fwd_10d']:+.1f}%" if s['fwd_3d'] is not None else "N/A"
+                returns = []
+                for days in (3, 5, 10):
+                    value = s[f'fwd_{days}d']
+                    shown = f"{value:+.1f}%" if value is not None else "N/A"
+                    returns.append(f"{days}日:{shown}")
+                fwd = "  ".join(returns)
                 print(f"      {s['start_date']}~{s['end_date']}  相似度:{sim_pct:.0f}%  →  {fwd}")
         print()
 
     print("=" * 80)
-    print("  反弹>=3%概率 = XGBoost预测未来10天最高涨幅>=3%的统计概率")
-    print("  先达+5%概率  = 未来20天内先触及+5%止盈(而非-3%止损)的概率")
-    print("  先触-3%概率  = 未来20天内先触及-3%止损(而非+5%止盈)的概率")
+    print(f"  模型分数对应未来{cfg.label_horizon}个交易日内的收盘表现，分数未经独立概率校准。")
+    print("  先达+5% 和先触-3% 分别对应观察窗口内首先触及的收盘阈值。")
     print("  信号贡献     = SHAP值: 每个信号对今日预测的正/负影响")
     print("=" * 80)
     print()
 
+    failed = results.loc[results['bottom_prob'].isna(), 'symbol']
+    if not failed.empty:
+        raise RuntimeError("未能完成以下标的的扫描 · " + ", ".join(failed))
 
-def cmd_report(args):
+
+def cmd_report(args, cfg):
     """Full report: train + scan."""
-    cmd_train(args)
-    cmd_scan(args)
+    cmd_train(args, cfg)
+    cmd_scan(args, cfg)
 
 
-def cmd_regime(args):
+def cmd_regime(args, cfg):
     """Unified trend + bottom + top prediction."""
-    from market_regime import MarketRegime
-    symbols = args.symbols or cfg.symbols
-    mr = MarketRegime()
+    from .market_regime import MarketRegime
+    symbols = args.symbols
+    mr = MarketRegime(cfg.model_dir)
 
     # Ensure trend + top models are trained
     for symbol in symbols:
@@ -360,10 +279,10 @@ def cmd_regime(args):
     print()
 
 
-def cmd_exit(args):
+def cmd_exit(args, cfg):
     """Compare 4 exit strategies across 3 market regimes."""
-    from exit_backtest import ExitBacktest
-    symbols = args.symbols or cfg.symbols
+    from .exit_backtest import ExitBacktest
+    symbols = args.symbols
 
     for symbol in symbols:
         eb = ExitBacktest()
@@ -409,10 +328,10 @@ def cmd_exit(args):
     print()
 
 
-def cmd_entry(args):
+def cmd_entry(args, cfg):
     """Analyze buy-point timing with ML-learned weights and adaptive risk."""
-    from entry_detector import EntryDetector
-    symbols = args.symbols or cfg.symbols
+    from .entry_detector import EntryDetector
+    symbols = args.symbols
 
     for symbol in symbols:
         print(f"\n{'='*70}")
@@ -420,7 +339,7 @@ def cmd_entry(args):
         print(f"  {name} ({symbol}) — 买点分析 (ML驱动)")
         print(f"{'='*70}")
 
-        detector = EntryDetector()
+        detector = EntryDetector(cfg.model_dir)
         r = detector.analyze(symbol)
 
         # Score bar
@@ -479,122 +398,6 @@ def cmd_entry(args):
 
     # Run backtest if requested
     if getattr(args, 'with_backtest', False):
-        # Ensure backtest args have defaults from entry's context
-        for attr, default in [('capital', 60000), ('position', 20),
-                               ('stop_loss', 3), ('take_profit', 5),
-                               ('entry_threshold', 70), ('no_charts', False)]:
-            if not hasattr(args, attr):
-                setattr(args, attr, default)
-        cmd_backtest(args)
+        cmd_backtest(args, cfg)
 
     print()
-
-
-def main():
-    epi = (
-        "代码规则: 6xxxxx=上交所  0xxxxx/3xxxxx=深交所  1xxxxx=深交所ETF\n"
-        "示例: python main.py train  --symbol 600519            # 训练\n"
-        "      python main.py scan   --symbol 600519            # 扫描\n"
-        "      python main.py entry  --symbol 600519            # 买点分析\n"
-        "      python main.py backtest --symbol 600519 --capital 100000"
-    )
-    p = argparse.ArgumentParser(
-        description="Market Bottom Detector — XGBoost+SHAP A股底部概率检测",
-        epilog=epi,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    sub = p.add_subparsers(dest="command")
-
-    t = sub.add_parser("train", help="Train models for specified stocks",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="示例: python main.py train --symbol 600519 000858 300750")
-    t.add_argument("--symbol", "--symbols", nargs="*", default=None, dest="symbols",
-                   help="股票代码, 空格分隔 (默认: 000001 399001 399006 159915)")
-    t.add_argument("--start", default=cfg.start_date, help="起始日期 YYYYMMDD")
-    t.add_argument("--end", default=cfg.end_date, help="结束日期 YYYYMMDD")
-    t.add_argument("--verbose", "-v", action="store_true", help="详细日志")
-
-    s = sub.add_parser("scan", help="Scan current market for bottom signals",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="示例: python main.py scan --symbol 600519")
-    s.add_argument("--symbol", "--symbols", nargs="*", default=None, dest="symbols",
-                   help="股票代码 (默认: 全部已训练标的)")
-    s.add_argument("--verbose", "-v", action="store_true", help="详细日志")
-
-    r = sub.add_parser("report", help="Train + scan in one step")
-    r.add_argument("--symbol", "--symbols", nargs="*", default=None, dest="symbols",
-                   help="股票代码 (默认: 全部)")
-    r.add_argument("--verbose", "-v", action="store_true")
-
-    b = sub.add_parser("backtest", help="Simulate trading with historical signals",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="示例: python main.py backtest --symbol 600519 --capital 100000 --position 20")
-    b.add_argument("--symbol", "--symbols", nargs="*", default=None, dest="symbols",
-                   help="股票代码 (默认: 全部已训练标的)")
-    b.add_argument("--fee-rate", type=float, default=0.0003, help="单边费率，默认万三，不含个股税费/最低佣金")
-    b.add_argument("--slippage", type=float, default=0.0005, help="单边滑点，默认万五")
-    b.add_argument("--capital", type=float, default=60000,
-                   help="初始本金, 默认 60000")
-    b.add_argument("--position", type=float, default=20,
-                   help="每次建仓仓位%%, 默认 20")
-    b.add_argument("--stop_loss", type=float, default=0,
-                   help="止损%%, 0=ATR自适应(推荐), 或输入固定值如3")
-    b.add_argument("--take_profit", type=float, default=5,
-                   help="止盈%%, 默认 5")
-    b.add_argument("--max_hold", type=int, default=10,
-                   help="最大持仓天数, 默认 10")
-    b.add_argument("--atr_multiple", type=float, default=2.0,
-                   help="ATR止损倍数, 默认 2.0")
-    b.add_argument("--entry_threshold", type=float, default=70,
-                   help="底部概率入场阈值, 默认 70")
-    b.add_argument("--optimize", action="store_true",
-                   help="自动优化止盈和止损参数")
-    b.add_argument("--no-charts", action="store_true",
-                   help="不生成资金曲线图")
-    b.add_argument("--verbose", "-v", action="store_true", help="详细日志")
-
-    e = sub.add_parser("entry", help="Analyze buy-point timing within bottom zone",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="示例: python main.py entry --symbol 159915 --with-backtest")
-    e.add_argument("--symbol", "--symbols", nargs="*", default=None, dest="symbols",
-                   help="股票代码 (默认: 全部)")
-    e.add_argument("--with-backtest", action="store_true",
-                   help="同时运行交易模拟回测")
-    e.add_argument("--capital", type=float, default=60000,
-                   help="回测本金 (默认: 60000)")
-    e.add_argument("--verbose", "-v", action="store_true", help="详细日志")
-
-    x = sub.add_parser("exit", help="Compare exit strategies across market regimes",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="示例: python main.py exit --symbol 159915")
-    x.add_argument("--symbol", "--symbols", nargs="*", default=None, dest="symbols",
-                   help="股票代码 (默认: 全部)")
-    x.add_argument("--verbose", "-v", action="store_true", help="详细日志")
-
-    g = sub.add_parser("regime", help="Trend + bottom + top unified prediction",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="示例: python main.py regime --symbol 159915")
-    g.add_argument("--symbol", "--symbols", nargs="*", default=None, dest="symbols",
-                   help="股票代码 (默认: 全部)")
-    g.add_argument("--verbose", "-v", action="store_true", help="详细日志")
-
-    args = p.parse_args()
-
-    if not args.command:
-        p.print_help()
-        return
-
-    setup_logging(getattr(args, 'verbose', False))
-
-    if hasattr(args, 'start') and args.start:
-        cfg.start_date = args.start
-    if hasattr(args, 'end') and args.end:
-        cfg.end_date = args.end
-
-    {"train": cmd_train, "scan": cmd_scan, "report": cmd_report,
-     "backtest": cmd_backtest, "entry": cmd_entry, "exit": cmd_exit,
-     "regime": cmd_regime}[args.command](args)
-
-
-if __name__ == "__main__":
-    main()

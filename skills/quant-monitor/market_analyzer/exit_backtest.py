@@ -9,15 +9,14 @@ Models:
 
 Regimes: up / sideways / down (classified by MA alignment + 20d return)
 """
-import sys, os, logging
+import logging
 import numpy as np
 import pandas as pd
 from typing import Optional
 from dataclasses import dataclass, field
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'support_backtest'))
-from data_loader import DataLoader
-from indicator import compute_indicators
+from support_backtest.data_loader import DataLoader
+from support_backtest.indicator import compute_indicators
 
 logger = logging.getLogger(__name__)
 
@@ -256,9 +255,8 @@ class ExitBacktest:
         """Get entry signals aligned to daily data length."""
         n = len(daily)
         try:
-            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            from feature_engineer import FeatureEngineer
-            from model_trainer import ModelTrainer
+            from .feature_engineer import FeatureEngineer
+            from .model_trainer import ModelTrainer
             fe = FeatureEngineer()
             d = fe.build_features(symbol, '20240101',
                                   __import__('datetime').datetime.now().strftime('%Y%m%d'))

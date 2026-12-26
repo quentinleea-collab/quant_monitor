@@ -1,5 +1,7 @@
 # Support Level Backtest System — Design Spec
 
+> 归档于支撑位模块开发阶段。当前命令、安装步骤及示例见[仓库使用指南](../../../../../README.md)。
+
 **Date**: 2026-07-08
 **Status**: approved
 **Project**: `support_backtest/` (under quant-monitor workspace)

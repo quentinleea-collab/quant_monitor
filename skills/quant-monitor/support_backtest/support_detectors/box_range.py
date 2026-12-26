@@ -9,8 +9,8 @@ Algorithm:
 import pandas as pd
 import numpy as np
 
-from support_detectors.base import BaseSupportDetector
-from config import config as default_config, SupportBacktestConfig
+from .base import BaseSupportDetector
+from ..config import config as default_config, SupportBacktestConfig
 from typing import Optional
 
 

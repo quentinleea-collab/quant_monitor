@@ -10,16 +10,17 @@ Principles (all thresholds auto-optimized from history, no manual constants):
   6. Feature importance: SHAP per prediction
   7. All thresholds: walk-forward grid search, no human-tuned values
 """
-import sys, os, logging, json
+import os, logging, json
 import numpy as np
 import pandas as pd
 import xgboost as xgb
 from typing import Optional, Tuple
 from dataclasses import dataclass, field
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'support_backtest'))
-from data_loader import DataLoader
-from indicator import compute_indicators
+from support_backtest.data_loader import DataLoader
+from support_backtest.indicator import compute_indicators
+
+from .ma_config import config
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +76,7 @@ class EntryDetector:
     auto-tuned via walk-forward optimization.
     """
 
-    def __init__(self, model_dir: str = "market_analyzer_models"):
+    def __init__(self, model_dir: str = config.model_dir):
         self.loader = DataLoader()
         self.model_dir = model_dir
         self._model = None

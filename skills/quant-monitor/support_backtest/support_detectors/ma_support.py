@@ -8,7 +8,7 @@ Usage:
 """
 import pandas as pd
 
-from support_detectors.base import BaseSupportDetector
+from .base import BaseSupportDetector
 
 
 class MASupport(BaseSupportDetector):

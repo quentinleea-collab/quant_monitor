@@ -4,15 +4,16 @@ from pathlib import Path
 from unittest.mock import patch
 import numpy as np
 import pandas as pd
-ROOT = Path(__file__).resolve().parents[1] / 'skills' / 'quant-monitor'
-sys.path[:0] = [str(ROOT/'market_analyzer'), str(ROOT/'support_backtest')]
-from trading_simulator import TradingSimulator
-from model_trainer import ModelTrainer
-from ma_config import MarketAnalyzerConfig
-from data_loader import DataLoader, _market_prefix
-from feature_engineer import FeatureEngineer
-from support_detectors.prior_low import PriorLowSupport
-from support_detectors.trend_line import TrendLineSupport
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import main as cli
+from market_analyzer.trading_simulator import TradingSimulator
+from market_analyzer.model_trainer import ModelTrainer
+from market_analyzer.ma_config import MarketAnalyzerConfig
+from support_backtest.data_loader import DataLoader, _market_prefix
+from market_analyzer.feature_engineer import FeatureEngineer
+from support_backtest.support_detectors.prior_low import PriorLowSupport
+from support_backtest.support_detectors.trend_line import TrendLineSupport
 
 
 class IntegrityTests(unittest.TestCase):
@@ -88,32 +89,21 @@ class CliIntegrationTests(unittest.TestCase):
         import json
         import contextlib
         import io
-        from types import SimpleNamespace
-        import importlib.util
-        spec = importlib.util.spec_from_file_location('market_cli', ROOT/'market_analyzer'/'main.py')
-        main = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(main)
         rng = np.random.default_rng(9)
         data = pd.DataFrame({'close': 10 * np.exp(np.cumsum(rng.normal(0, .02, 240))),
                              'feature': rng.normal(size=240)},
                             index=pd.bdate_range('2020-01-01', periods=240))
-        args = SimpleNamespace(symbols=['TEST'], capital=60000, position=20,
-            stop_loss=3, take_profit=5, entry_threshold=70, no_charts=True,
-            optimize=False)
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(main.FeatureEngineer, 'build_features', return_value=data), \
-                 patch.object(main.cfg, 'output_dir', directory), \
-                 patch.object(main.cfg, 'xgb_n_estimators', 5), \
-                 patch.object(main.cfg, 'xgb_early_stopping', 2), \
+            with patch.object(FeatureEngineer, 'build_features', return_value=data), \
+                 patch.object(cli.market_config, 'xgb_n_estimators', 5), \
+                 patch.object(cli.market_config, 'xgb_early_stopping', 2), \
                  contextlib.redirect_stdout(io.StringIO()):
-                main.cmd_backtest(args)
-            equity = pd.read_csv(Path(directory)/'TEST_equity.csv')
-            trades = pd.read_csv(Path(directory)/'TEST_trades.csv')
-            summary = json.loads((Path(directory)/'TEST_backtest.json').read_text())
+                cli.main(['backtest', '--symbol', '159915', '--stop_loss', '3',
+                          '--output', directory, '--no-charts'])
+            equity = pd.read_csv(Path(directory)/'159915_equity.csv')
+            trades = pd.read_csv(Path(directory)/'159915_trades.csv')
+            summary = json.loads((Path(directory)/'159915_backtest.json').read_text())
             self.assertEqual(len(equity), 130)
             self.assertIn('pnl', trades.columns)
             self.assertEqual(summary['bars'], 130)
             self.assertTrue(summary['folds'])
-
-if __name__ == '__main__':
-    unittest.main()

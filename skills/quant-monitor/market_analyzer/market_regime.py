@@ -8,16 +8,17 @@ Three-in-one model:
 
 All share the same feature matrix, trained with TimeSeriesSplit.
 """
-import sys, os, pickle, logging
+import os, pickle, logging
 import numpy as np
 import pandas as pd
 import xgboost as xgb
 from sklearn.model_selection import TimeSeriesSplit
 from typing import Optional
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'support_backtest'))
-from data_loader import DataLoader
-from indicator import compute_indicators
+from support_backtest.data_loader import DataLoader
+from support_backtest.indicator import compute_indicators
+
+from .ma_config import config
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ TREND_LABELS = {0: '下跌', 1: '横盘', 2: '上涨'}
 class MarketRegime:
     """Unified trend + bottom + top prediction."""
 
-    def __init__(self, model_dir: str = "market_analyzer_models"):
+    def __init__(self, model_dir: str = config.model_dir):
         self.model_dir = model_dir
         self.loader = DataLoader()
         self.models: dict[str, xgb.XGBClassifier] = {}
